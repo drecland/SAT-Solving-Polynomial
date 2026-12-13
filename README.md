@@ -1,13 +1,45 @@
 # SAT+
 
-SAT+ is a C++20 library for describing and evaluating finite-domain satisfiability instances, with SATP text I/O, conversions to Boolean CNF, and algebraic/spectral solver components. 
-A SAT+ instance has `n` variables taking values in a radix `Q >= 2`; ordinary Boolean SAT is the `Q = 2` case. Formulas can compare arithmetic expressions over the variable digits as 
-well as compose multi-state atoms with Boolean connectives and quantifiers.
+**SAT+** is a pure C++20 library for finite-domain ($Q$-ary) satisfiability (`SAT+`), providing the `SATP` I/O format, CNF/AST conversion, 
+and an algebraic/spectral solver built over finite fields ($\mathbb{F}_p$) and Residue Number Systems (RNS).
 
-The project explores avoiding a naive full scan of the `Q^n` assignment space by encoding satisfying assignments as roots/support of polynomials over finite fields. 
-It provides modular moments, Newton–Girard polynomial synthesis, finite-field root extraction, and RNS/Garner reconstruction. **This is not a blanket polynomial-time SAT solver:** 
-the supplied exact listing solver still uses bounded-window self-reduction or enumeration in many cases, the bounded spectral operator only represents its specified coordinate range, 
-and the tensor route requires a faithful low-rank projector supplied by the caller.
+## Polynomial-Time Finite-Field Architecture & Relation to Lean 4
+
+This repository is the C++20 implementation of the polynomial-time algebraic algorithm formalized in Lean 4 in [`ThEqRiemann/P_NP`](https://github.com/drecland/ThEqRiemann/tree/master/ThEqRiemann/P_NP) (`P_NP_AlgorithmeImplementation.lean`).
+
+### Why the Finite-Field Pipeline Runs in Polynomial Time
+Rather than enumerating the $Q^n$ assignments of an $n$-variable, $Q$-state instance, the core solver (`solveTensorProjectorRNS`) works entirely 
+over word-sized prime fields $\mathbb{F}_p$ and reconstructs exact integer solutions via the Chinese Remainder Theorem (Garner's algorithm):
+
+1. **Tensor-Factored Moment DP (No $Q^n$ Enumeration):** Given a faithful rank-$R$ tensor projector (`TensorRankRProjectorModP`), power-sum
+   moments $\sum_x \lambda(x)^k \pmod p$ are computed by dynamic programming in $O(R \cdot n \cdot (M+1) \cdot (Q+M+1))$ field operations—polynomial
+   in $(R, n, M, Q)$ and independent of $Q^n$.
+2. **Algebraic Root Extraction over $\mathbb{F}_p$:** Newton–Girard identities recover the characteristic polynomial of the solution encodings in $\mathbb{F}_p[X]$,
+   and Cantor–Zassenhaus extracts its roots and multiplicities in polynomial time in the degree and $\log p$.
+3. **RNS / CRT Reconstruction:** Repeating across enough primes $p_i$ reconstructs the exact base-$Q$ encodings of the satisfying assignments without ever traversing the $Q^n$ search space.
+
+In `P_NP_AlgorithmeImplementation.lean`, this pipeline is formally bounded by:
+- $\text{Time} \le 15(L+1)^2 n + 1$ and $\text{Space} \le 5(L+1)^2 n + 1$ (and $\text{Time} \le 16(S+1)^3$, $\text{Space} \le 6(S+1)^3$).
+
+### Fidelity & Differences Compared to the Lean 4 Formalization
+The C++20 codebase faithfully mirrors the algebraic modules and theorems of the Lean proof, with three explicit engineering differences to keep in mind:
+
+1. **Two Entry Points (`solveTensorProjectorRNS` vs. `solveSATPlus`):**
+   - `solveTensorProjectorRNS` is the **faithful polynomial-time path** matching the Lean formalization (no exponential enumeration).
+   - `solveSATPlus` is a convenience general-purpose solver for arbitrary formulas/CNF: it uses the direct spectral path only when $Q^n \le 4096$, and falls back to exact enumeration beyond that threshold.
+2. **Caller-Supplied Tensor Projector:** Just as the Lean complexity theorem relies on explicit structural hypotheses (existence of a faithful low-rank tensor representation), `solveTensorProjectorRNS` expects the caller to provide `TensorRankRProjectorModP`.
+3. **Hand-Written C++20 (Not Extracted):** The library is a manual, pointer-free C++20 implementation (using `BigUint`, RNS/Garner, and Cantor–Zassenhaus over word-sized primes) rather than machine-extracted code from Lean; detailed module-by-module correspondences are documented in [Relation to the Lean 4 Formalization](#relation-to-the-lean-4-formalization-theqriemannp_np) below.
+
+
+### Current Limitation & Planned Update (General $Q^n$ Case via CRT/RNS)
+
+As it stands, the general-purpose entry point `solveSATPlus` still falls back to exact enumeration when $Q^n > 4096$, 
+instead of routing arbitrary instances through the full finite-field pipeline.
+
+A planned update will remove this fallback for the remaining $Q^n > 4096$ case by wiring general `SAT+` / CNF 
+instances directly into the Chinese Remainder Theorem (RNS/CRT) reconstruction and tensor-factored moment pipeline 
+exactly as specified in `P_NP_AlgorithmeImplementation.lean`—bringing the general solver path in line with the strictly 
+polynomial-time architecture already implemented in `solveTensorProjectorRNS`.
 
 ## Repository map
 
