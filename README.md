@@ -378,4 +378,7 @@ and `std::vector<bool>`, with zero heap pointers. |
 | `sat_plus_io.hpp/.cpp` | Parsed SATP formulas (`SatpFormula`) use the same **vector-arena + index-ID** pattern as `sat_plus_instance`. Macro libraries (`SatpRuleLibrary`), 
 operator registries, and cycle checks rely solely on `std::vector`, `std::string`, `std::map`, `std::unordered_map`, `std::set`, `std::optional`, and `std::filesystem::path` / standard I/O streams. |
 
+## Included Test & Build Files
 
+The test suites (`test_*.cpp`) and compilation files have been intentionally kept in the repository so anyone can inspect how each module is verified, 
+reproduce the exact test runs (including the `-fsanitize=address,undefined` sanitizer builds), and see concrete usage examples of the C++ API and SATP I/O format.
