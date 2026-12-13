@@ -1,3 +1,4 @@
+// Main results: checked SAT+/CompSAT encoding, validation, and assignment evaluation. Inputs: finite formula arenas and Q-ary assignments; outputs: Boolean results or checked codes. See partSAT.tex (Q-ary resolvent/AST) and P_NP_AlgorithmeImplementation.lean STEP 1 (encode/decode/eval).
 // Module 1 implementation (partSAT.tex and Lean STEP 1).
 // Main results: checked Q-ary coding, exact checked arithmetic, classical CNF
 // and SAT+ AST evaluation, and the 0/1 resolvent indicator.

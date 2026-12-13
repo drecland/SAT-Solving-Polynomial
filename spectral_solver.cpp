@@ -13,6 +13,7 @@
  */
 #include "spectral_solver.hpp"
 #include <algorithm>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -49,29 +50,6 @@ void validateProjector(const TensorRankRProjectorModP& x) {
             }
         }
     }
-}
-std::uint64_t chooseMod(std::size_t n, std::size_t k, std::uint64_t p) {
-    if (k > n) return 0U;
-    k = std::min(k, n-k);
-    std::vector<std::uint64_t> row(k+1U, 0U); row[0]=1U%p;
-    for (std::size_t i=1U;i<=n;++i)
-        for (std::size_t j=std::min(i,k);j>0U;--j) row[j]=addMod(row[j],row[j-1U],p);
-    return row[k];
-}
-std::vector<std::uint64_t> tau(const TensorRankRProjectorModP& x, std::size_t r,
-                               std::size_t i, std::size_t M) {
-    const auto p=x.modulusP;
-    const auto scale=powMod(x.baseQ%p,static_cast<std::uint64_t>(i),p);
-    std::vector<std::uint64_t> out(M+1U,0U);
-    for (std::size_t q=0U;q<x.localWeight[r][i].size();++q) {
-        const auto val=mulMod(static_cast<std::uint64_t>(q)%p,scale,p);
-        std::uint64_t power=1U%p;
-        for (std::size_t m=0U;m<=M;++m) {
-            out[m]=addMod(out[m],mulMod(power,x.localWeight[r][i][q],p),p);
-            power=mulMod(power,val,p);
-        }
-    }
-    return out;
 }
 void appendUnique(std::vector<std::uint64_t>& v, std::uint64_t x) {
     if (std::find(v.begin(),v.end(),x)==v.end()) v.push_back(x);
@@ -159,24 +137,134 @@ NewtonSumsModP computeNewtonSumsModP(const TransferOperatorModP& op) {
     for(std::size_t j=0U;j<d;++j) sums.push_back(computeMomentOrderK(op,static_cast<std::uint64_t>(j)+1U));
     return {d,mu,std::move(sums)};
 }
-TensorMomentSequenceModP computeTensorMomentsModP(const TensorRankRProjectorModP& x,std::size_t M) {
-    validateProjector(x);
-    if (M==std::numeric_limits<std::size_t>::max() ||
-        x.numVars==std::numeric_limits<std::size_t>::max())
-        throw std::length_error("tensor dimensions too large");
-    const auto p=x.modulusP; std::vector<std::uint64_t> total(M+1U,0U);
-    for(std::size_t r=0U;r<x.rankR;++r) {
-        std::vector<std::vector<std::uint64_t>> dp(x.numVars+1U,std::vector<std::uint64_t>(M+1U,0U)); dp[0U][0U]=1U%p;
-        for(std::size_t i=0U;i<x.numVars;++i) { const auto t=tau(x,r,i,M);
-            for(std::size_t m=0U;m<=M;++m) { std::uint64_t s=0U;
-                for(std::size_t ell=0U;ell<=m;++ell) s=addMod(s,mulMod(mulMod(chooseMod(m,ell,p),dp[i][ell],p),t[m-ell],p),p);
-                dp[i+1U][m]=s;
+TensorRankRProjectorModP buildClauseTensorProjectorModP(
+    const CompSATInstance& f, std::uint64_t p, std::size_t maxRank) {
+    if (!isWellFormed(f) || f.baseQ != 2U)
+        throw std::invalid_argument("clause projector requires well-formed Boolean CNF");
+    if (f.numVars == 0U && !f.clauses.empty())
+        throw std::invalid_argument("clause projector requires a variable for its signed tensor factor");
+    validatePrime(p);
+    if (f.clauses.size() >= std::numeric_limits<std::size_t>::digits ||
+        f.clauses.size() >= 64U)
+        throw std::length_error("clause projector rank overflows addressable size");
+    const std::size_t rank = std::size_t{1U} << f.clauses.size();
+    if (rank > maxRank)
+        throw std::length_error("explicit clause projector exceeds rank cap");
+    TensorRankRProjectorModP out;
+    out.numVars = f.numVars;
+    out.baseQ = 2U;
+    out.rankR = rank;
+    out.modulusP = p;
+    out.localWeight.resize(rank);
+    for (std::size_t term = 0U; term < rank; ++term) {
+        auto& weights = out.localWeight[term];
+        weights.resize(f.numVars, std::vector<std::uint64_t>{1U % p, 1U % p});
+        const bool negativeSign = (std::popcount(static_cast<unsigned long long>(term)) & 1) != 0;
+        for (std::size_t clauseIndex = 0U; clauseIndex < f.clauses.size(); ++clauseIndex) {
+            if (((term >> clauseIndex) & 1U) == 0U) continue;
+            const CompClause& clause = f.clauses[clauseIndex];
+            for (std::size_t variable = 0U; variable < f.numVars; ++variable) {
+                const bool clauseSatisfiedAtZero = std::any_of(clause.begin(), clause.end(),
+                    [variable](const CompLiteral& lit) {
+                        return lit.varIdx == variable && !lit.polarity;
+                    });
+                const bool clauseSatisfiedAtOne = std::any_of(clause.begin(), clause.end(),
+                    [variable](const CompLiteral& lit) {
+                        return lit.varIdx == variable && lit.polarity;
+                    });
+                const auto unsatAt = [&](bool satisfied) -> std::uint64_t {
+                    return satisfied ? 0U : 1U % p;
+                };
+                const std::uint64_t sign = variable == 0U && negativeSign
+                    ? subMod(0U, 1U, p) : 1U % p;
+                weights[variable][0U] = mulMod(weights[variable][0U],
+                    mulMod(sign, unsatAt(clauseSatisfiedAtZero), p), p);
+                weights[variable][1U] = mulMod(weights[variable][1U],
+                    mulMod(sign, unsatAt(clauseSatisfiedAtOne), p), p);
             }
         }
-        for(std::size_t m=0U;m<=M;++m) total[m]=addMod(total[m],dp[x.numVars][m],p);
     }
-    return {std::move(total)};
+    return out;
 }
+
+TensorMomentSequenceModP computeTensorMomentsModP(
+    const TensorRankRProjectorModP& x, std::size_t M,
+    TensorMomentWorkspaceModP& workspace) {
+    validateProjector(x);
+    if (M == std::numeric_limits<std::size_t>::max() ||
+        x.numVars == std::numeric_limits<std::size_t>::max())
+        throw std::length_error("tensor dimensions too large");
+    const auto p = x.modulusP;
+    const std::size_t width = M + 1U;
+    // Bound retained workspace before any potentially quadratic allocation.
+    // Includes prefix table and triangular binomial coefficients; 16M cells
+    // caps this routine at roughly 128 MiB of uint64 payload plus vector overhead.
+    constexpr std::size_t maxWorkspaceCells = 16U * 1024U * 1024U;
+    if (width >= maxWorkspaceCells || x.numVars + 1U > maxWorkspaceCells / width)
+        throw std::length_error("tensor prefix workspace exceeds configured memory bound");
+    const std::size_t prefixCells = (x.numVars + 1U) * width;
+    if (width > maxWorkspaceCells / (width + 1U))
+        throw std::length_error("tensor binomial workspace exceeds configured memory bound");
+    const std::size_t binomialCells = (width * (width + 1U)) / 2U;
+    if (prefixCells > maxWorkspaceCells - binomialCells)
+        throw std::length_error("tensor moment workspace exceeds configured memory bound");
+    workspace.total.reserve(width);
+    workspace.localTau.reserve(width);
+    workspace.prefix.reserve(x.numVars + 1U);
+    workspace.binomial.reserve(width);
+    workspace.total.assign(width, 0U);
+    workspace.localTau.resize(width);
+    workspace.prefix.resize(x.numVars + 1U);
+    for (auto& row : workspace.prefix) row.resize(width);
+    workspace.binomial.resize(width);
+    for (std::size_t m = 0U; m < width; ++m) {
+        workspace.binomial[m].reserve(m + 1U);
+        workspace.binomial[m].resize(m + 1U);
+        workspace.binomial[m][0U] = 1U % p;
+        workspace.binomial[m][m] = 1U % p;
+        for (std::size_t ell = 1U; ell < m; ++ell)
+            workspace.binomial[m][ell] = addMod(
+                workspace.binomial[m - 1U][ell - 1U],
+                workspace.binomial[m - 1U][ell], p);
+    }
+    for (std::size_t r = 0U; r < x.rankR; ++r) {
+        for (std::size_t i = 0U; i <= x.numVars; ++i)
+            std::fill(workspace.prefix[i].begin(), workspace.prefix[i].end(), 0U);
+        workspace.prefix[0U][0U] = 1U % p;
+        for (std::size_t i = 0U; i < x.numVars; ++i) {
+            std::fill(workspace.localTau.begin(), workspace.localTau.end(), 0U);
+            const auto scale = powMod(x.baseQ % p, static_cast<std::uint64_t>(i), p);
+            for (std::size_t q = 0U; q < x.localWeight[r][i].size(); ++q) {
+                const auto value = mulMod(static_cast<std::uint64_t>(q) % p, scale, p);
+                std::uint64_t power = 1U % p;
+                for (std::size_t m = 0U; m < width; ++m) {
+                    workspace.localTau[m] = addMod(workspace.localTau[m],
+                        mulMod(power, x.localWeight[r][i][q], p), p);
+                    power = mulMod(power, value, p);
+                }
+            }
+            for (std::size_t m = 0U; m < width; ++m) {
+                std::uint64_t sum = 0U;
+                for (std::size_t ell = 0U; ell <= m; ++ell)
+                    sum = addMod(sum, mulMod(mulMod(
+                        workspace.binomial[m][ell], workspace.prefix[i][ell], p),
+                        workspace.localTau[m - ell], p), p);
+                workspace.prefix[i + 1U][m] = sum;
+            }
+        }
+        for (std::size_t m = 0U; m < width; ++m)
+            workspace.total[m] = addMod(workspace.total[m],
+                workspace.prefix[x.numVars][m], p);
+    }
+    return {workspace.total};
+}
+
+TensorMomentSequenceModP computeTensorMomentsModP(
+    const TensorRankRProjectorModP& x, std::size_t M) {
+    TensorMomentWorkspaceModP workspace;
+    return computeTensorMomentsModP(x, M, workspace);
+}
+
 PolyMod isolateSplitSocle(const PolyMod& f) {
     const auto p=f.modulus();
     validatePrime(p);

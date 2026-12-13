@@ -67,14 +67,37 @@ struct TensorRankRProjectorModP {
     std::vector<std::vector<std::vector<std::uint64_t>>> localWeight;
 };
 
+// Constructs the exact Lean Boolean-CNF clause decomposition modulo prime p:
+// each clause is rank 2 (unit term minus unsatisfied-clause term), and
+// conjunction uses tensorProjectorIntersection; total rank is 2^clauses.
+// Inputs: well-formed Boolean CNF, p, and a hard rank cap. Output: a faithful
+// TensorRankRProjectorModP, or length_error if the explicit decomposition is too
+// large. This implements Lean singleClauseTensorProjector and
+// tensorProjectorIntersection; it is not a polynomial-rank guarantee.
+TensorRankRProjectorModP buildClauseTensorProjectorModP(
+    const CompSATInstance& instance, std::uint64_t p, std::size_t maxRank);
+
+
 struct TensorMomentSequenceModP {
     // Entries mu[m] are globalMomentDPModP(proj,m), m=0,...,maxExponent.
     std::vector<std::uint64_t> mu;
 };
 
+// Reusable storage for rank-R moment calculations. Capacity is retained across
+// calls (including different word-sized primes) to avoid repeated DP allocation.
+struct TensorMomentWorkspaceModP {
+    std::vector<std::vector<std::uint64_t>> prefix;
+    std::vector<std::uint64_t> localTau;
+    std::vector<std::vector<std::uint64_t>> binomial;
+    std::vector<std::uint64_t> total;
+};
+
 // Computes moments via Lean's local τ and binomial-convolution prefix DP.
-// Cost is polynomial in rankR, numVars, baseQ and maxExponent; it never loops
-// over assignment codes or constructs the Q^n truth table.
+// Cost is polynomial in rankR, numVars, baseQ and maxExponent; no Q^n table.
+// The workspace-taking overload reuses buffers for multi-prime RNS runs.
+TensorMomentSequenceModP computeTensorMomentsModP(
+    const TensorRankRProjectorModP& projector, std::size_t maxExponent,
+    TensorMomentWorkspaceModP& workspace);
 TensorMomentSequenceModP computeTensorMomentsModP(
     const TensorRankRProjectorModP& projector, std::size_t maxExponent);
 

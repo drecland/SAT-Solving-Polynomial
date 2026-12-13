@@ -1,3 +1,4 @@
+// Main results: canonical modular polynomial arithmetic, Newton-Girard synthesis, and root deflation. Inputs: normalized coefficients and modular moments; outputs: exact canonical PolyMod values and roots. See partSAT.tex and P_NP_AlgorithmeImplementation.lean STEP 4/5 (newtonGirardSynthesize, root extraction).
 // Module 3 implementation: canonical polynomial arithmetic over F_p.
 // Main results: normalized polynomial arithmetic, Euclidean division and gcd,
 // quotient-ring exponentiation, linear-root deflation, and Newton-Girard recovery.

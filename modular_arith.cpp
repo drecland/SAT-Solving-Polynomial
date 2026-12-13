@@ -1,3 +1,10 @@
+// Main results: portable modular arithmetic, deterministic prime allocation,
+// exact BigUint operations, and canonical mixed-radix Garner reconstruction.
+// Inputs: integers, prime-channel targets and residue vectors; outputs are
+// exact or modular values, with invalid capacities and domains rejected by
+// standard exceptions. See partSAT.tex (RNS/Garner sections) and
+// P_NP_AlgorithmeImplementation.lean (allocateModularPrimes,
+// computeMixedRadixDigits, evalMixedRadixValue, garnerReconstruct).
 #include "modular_arith.hpp"
 
 #include <algorithm>
@@ -333,6 +340,37 @@ BigUint& BigUint::multiplyBy(std::uint64_t factor) {
     }
     normalize();
     return *this;
+}
+
+std::uint64_t BigUint::divideBy(std::uint64_t divisor) {
+    if (divisor == 0U) throw std::invalid_argument("divisor must be positive");
+    std::uint64_t remainder = 0U;
+    for (std::size_t i = limbs_.size(); i > 0U; --i) {
+        // Avoid a nonstandard 128-bit intermediate: perform long division one
+        // bit at a time over each 32-bit limb.
+        std::uint64_t quotientLimb = 0U;
+        for (unsigned int bit = 32U; bit > 0U; --bit) {
+            const std::uint64_t nextBit =
+                (static_cast<std::uint64_t>(limbs_[i - 1U]) >> (bit - 1U)) & 1U;
+            const std::uint64_t gap = divisor - nextBit;
+            const std::uint64_t threshold = gap / 2U + (gap % 2U);
+            if (remainder >= threshold) {
+                // Here 2*remainder+nextBit >= divisor. Compute the reduced
+                // value without ever forming the potentially overflowing sum.
+                if (remainder >= divisor - remainder)
+                    remainder = (remainder - (divisor - remainder)) + nextBit;
+                else
+                    remainder = remainder - (divisor - remainder - nextBit);
+                quotientLimb = (quotientLimb << 1U) | 1U;
+            } else {
+                remainder = remainder * 2U + nextBit;
+                quotientLimb <<= 1U;
+            }
+        }
+        limbs_[i - 1U] = static_cast<std::uint32_t>(quotientLimb);
+    }
+    normalize();
+    return remainder;
 }
 
 std::vector<std::uint64_t> allocateModularPrimes(

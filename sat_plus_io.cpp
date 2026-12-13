@@ -1,3 +1,4 @@
+// Main results: SATP/DIMACS parsing, serialization, evaluation and exact lowering. Inputs: text/formulas/assignments; outputs: validated ASTs, CNF and solutions. See partSAT.tex and P_NP_AlgorithmeImplementation.lean SAT+/CNF evaluation definitions.
 /*
  * SATP / DIMACS I/O implementation.
  * Main results: validated topological formula ASTs, exact evaluation,

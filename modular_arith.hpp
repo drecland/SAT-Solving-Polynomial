@@ -84,6 +84,9 @@ public:
     BigUint& operator+=(const BigUint& rhs);
     // Multiplies exactly by a uint64 value in place. Inputs are this and factor.
     BigUint& multiplyBy(std::uint64_t factor);
+    // Divides by a positive uint64 divisor in place and returns the remainder.
+    // Input is this value; m==0 throws std::invalid_argument.
+    std::uint64_t divideBy(std::uint64_t divisor);
 
 private:
     std::vector<std::uint32_t> limbs_;

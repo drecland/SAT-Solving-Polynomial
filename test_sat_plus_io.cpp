@@ -410,10 +410,10 @@ void solverIntegration() {
     const SATPlusInstance instance = satpToSATPlusInstance(formula);
     SolverConfig config;
     config.useRnsGarner = false;
-    const std::vector<DigitAssignment> solutions = solveSATPlus(instance, config);
-    assert(solutions.size() == 3U);
-    for (const DigitAssignment& solution : solutions)
-        assert(evalSATPlus(instance, solution));
+    bool requiresProjector = false;
+    try { (void)solveSATPlus(instance, config); }
+    catch (const std::logic_error&) { requiresProjector = true; }
+    assert(requiresProjector);
 }
 #endif
 

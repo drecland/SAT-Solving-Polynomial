@@ -6,26 +6,20 @@
  * specifications throw std::invalid_argument and exhausted search limits throw
  * std::length_error.
  *
- * Lean mapping: classical specified solving corresponds to
- * compSAT_RNS_Data/solveCompSAT_Alg/solveCompSATWithSpec_Alg; SAT+ results
- * correspond to the final evalSATPlus/evalCompCNF certification. The bounded-window spectral / Newton-Girard / split-socle / Garner-CRT route is
- * the intended correspondence to Lean buildBoundedTransferOperator and
- * solveBoundedSpectralModP. The Lean-oriented names allocatePrimesAbove and
- * decodeBaseQ correspond to the C++ allocation/decoding operations below.
- * In the supplied C++ APIs these components are named
- * buildTransferOperatorModP, computeNewtonSumsModP, newtonGirardPoly,
- * extractRootsWithMultiplicity, allocateModularPrimes,
- * precomputeGarnerTable, garnerReconstruct, and decodeQAry. The complete
- * listing implementation also has a bounded-window self-reduction path; it is
- * not equivalent to claiming that every window uses that spectral pipeline.
- * Tensor recovery implements the rank-R moment DP and requires a faithful
- * projector.
+ * Mathematical correspondence: partSAT.tex defines the Q-ary code, diagonal
+ * position operator T, a rank-R projector hypothesis, binomial moment DP,
+ * Newton-Girard extraction, and Garner CRT. P_NP_AlgorithmeImplementation.lean
+ * definitions were directly inspected. A projector is
+ * explicit input; SATPlusInstance alone cannot generally derive its rank-R
+ * factors. SAT+ listing rejects absent projector data rather than enumerating
+ * Q^n. Tensor recovery uses the sidecar RNS module and validates returned codes.
  */
 #ifndef SAT_PLUS_SOLVER_HPP
 #define SAT_PLUS_SOLVER_HPP
 
 #include "sat_plus_instance.hpp"
 #include "spectral_solver.hpp"
+#include "rns_crt_solver.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -39,6 +33,7 @@ struct SolverConfig {
     bool useRnsGarner{true};
     std::size_t maxSearchNodes{};
     std::size_t tensorRnsPrimeCount{2U};
+    std::size_t maxRootCombinations{1000000U};
 };
 struct FixedCoord { std::size_t coord{}; Digit value{}; };
 using PartialSpec = std::vector<FixedCoord>;
@@ -46,6 +41,12 @@ using MaskSpec = std::vector<std::optional<Digit>>;
 using BoolAssignment = std::vector<bool>;
 using OptionalAssignment = MaskSpec;
 
+// Listing requires a non-enumerative rank-R projector; since SATPlusInstance
+// alone does not contain such a decomposition, these APIs validate inputs and
+// throw std::logic_error rather than enumerating Q^n. Use solveTensorProjectorRNS
+// with a faithful projector (see partSAT.tex, tensor-rank hypothesis). The
+// exact pipeline additionally requires the number of satisfying codes to be
+// smaller than every selected prime for Newton-Girard degree recovery.
 std::vector<DigitAssignment> solveSATPlus(const SATPlusInstance& instance,
                                            const SolverConfig& config = {});
 std::vector<DigitAssignment> solveSATPlusWithSpec(const SATPlusInstance& instance,

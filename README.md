@@ -1,7 +1,18 @@
 # SAT+
 
 **SAT+** is a pure C++20 library for finite-domain ($Q$-ary) satisfiability (`SAT+`), providing the `SATP` I/O format, CNF/AST conversion, 
-and an algebraic/spectral solver built over finite fields ($\mathbb{F}_p$) and Residue Number Systems (RNS).
+and algebraic/spectral components over finite fields ($\mathbb{F}_p$) and Residue Number Systems (RNS). The non-enumerative SAT+ recovery path requires an explicit faithful tensor projector; general AST-to-projector compilation and compact family-valued solution output remain open work.
+
+## Current Implementation Status & Remaining Work
+
+### Implemented: RNS/CRT execution layer
+
+The RNS/CRT layer now has an arbitrary-precision `BigUint` bound for the full code space $Q^n$, deterministic allocation of multiple word-sized prime channels, and exact canonical Garner reconstruction. The dedicated `rns_crt_solver.hpp/.cpp` module provides the reusable RNS plan and the tensor-projector recovery pipeline; `test_rns_crt.cpp` is its deterministic regression bank. Rank-$R$ moments use a reusable, pre-allocated `TensorMomentWorkspaceModP` with explicit bounds on retained prefix and binomial workspace. `sat_plus_solver` no longer hides exponential enumeration behind its ordinary SAT+ listing entry points: without an explicit faithful projector, those calls reject the unsupported request. Tests follow the **Option A explicit-projector contract**—projector data is an explicit input rather than being guessed or silently synthesized.
+
+### Remaining work to reach a clean, finalized implementation
+
+1. **Projector rank $R$ and general compilation.** General instances still need a clean way to construct, control, and bound projector rank $R$. Clause-by-clause intersection can grow to rank $2^m$ for $m$ clauses, while a general `SATPlusInstance` AST-to-projector compiler is not yet wired. The current explicit clause-projector builder has a rank cap; this is not a polynomial-rank guarantee.
+2. **Family representation for exponentially many solutions.** The current output is a listing of individual assignments, so an instance with exponentially many satisfying assignments cannot be handled as a compact output family. The next step is to represent/output a **family of solutions**, as formalized in the associated Lean development. This is the intended resolution of the multi-root and exponential-solution bottleneck, not functionality already delivered by the C++ listing API.
 
 ## Polynomial-Time Finite-Field Architecture & Relation to Lean 4
 
@@ -22,24 +33,18 @@ In `P_NP_AlgorithmeImplementation.lean`, this pipeline is formally bounded by:
 - $\text{Time} \le 15(L+1)^2 n + 1$ and $\text{Space} \le 5(L+1)^2 n + 1$ (and $\text{Time} \le 16(S+1)^3$, $\text{Space} \le 6(S+1)^3$).
 
 ### Fidelity & Differences Compared to the Lean 4 Formalization
-The C++20 codebase faithfully mirrors the algebraic modules and theorems of the Lean proof, with three explicit engineering differences to keep in mind:
+The C++20 codebase implements the algebraic pipeline with explicit limitations and engineering differences to keep in mind:
 
 1. **Two Entry Points (`solveTensorProjectorRNS` vs. `solveSATPlus`):**
    - `solveTensorProjectorRNS` is the **faithful polynomial-time path** matching the Lean formalization (no exponential enumeration).
-   - `solveSATPlus` is a convenience general-purpose solver for arbitrary formulas/CNF: it uses the direct spectral path only when $Q^n \le 4096$, and falls back to exact enumeration beyond that threshold.
+   - `solveSATPlus` and its specified variants do not compile an implicit projector or fall back to exponential enumeration; they reject SAT+ listing requests without the explicit projector route. Use `solveTensorProjectorRNS` with faithful projector data. Its current output is individual assignments, and root recovery has degree/count limits.
 2. **Caller-Supplied Tensor Projector:** Just as the Lean complexity theorem relies on explicit structural hypotheses (existence of a faithful low-rank tensor representation), `solveTensorProjectorRNS` expects the caller to provide `TensorRankRProjectorModP`.
 3. **Hand-Written C++20 (Not Extracted):** The library is a manual, pointer-free C++20 implementation (using `BigUint`, RNS/Garner, and Cantor–Zassenhaus over word-sized primes) rather than machine-extracted code from Lean; detailed module-by-module correspondences are documented in [Relation to the Lean 4 Formalization](#relation-to-the-lean-4-formalization-theqriemannp_np) below.
 
 
-### Current Limitation & Planned Update (General $Q^n$ Case via CRT/RNS)
+### Current Limitation: Projectors and Output Families
 
-As it stands, the general-purpose entry point `solveSATPlus` still falls back to exact enumeration when $Q^n > 4096$, 
-instead of routing arbitrary instances through the full finite-field pipeline.
-
-A planned update will remove this fallback for the remaining $Q^n > 4096$ case by wiring general `SAT+` / CNF 
-instances directly into the Chinese Remainder Theorem (RNS/CRT) reconstruction and tensor-factored moment pipeline 
-exactly as specified in `P_NP_AlgorithmeImplementation.lean`—bringing the general solver path in line with the strictly 
-polynomial-time architecture already implemented in `solveTensorProjectorRNS`.
+The CRT machinery can represent a code-space bound larger than `uint64_t` and reconstruct exact codes, but this does not itself provide a projector for arbitrary inputs or a compact output for exponentially many solutions. General SAT+ AST-to-projector compilation, controlled rank growth, and family-valued solution representation remain the work items listed above.
 
 ## Repository map
 
@@ -55,9 +60,12 @@ and Newton–Girard coefficient synthesis. |
 conversion from classical CNF. |
 | `spectral_solver.hpp/.cpp` | Coordinate transfer operator and modular moments, a rank-R tensor-moment dynamic program, spectral-polynomial construction, split-socle isolation 
 and roots with multiplicities. |
-| `sat_plus_solver.hpp/.cpp` | SAT+/CompSAT solution listing and partial-spec APIs, bounded-window search, optional RNS/Garner spectral route, and rank-R tensor-projector recovery. |
+| `rns_crt_solver.hpp/.cpp` | Dedicated deterministic multi-prime RNS plan, arbitrary-precision exact bound, Garner reconstruction and tensor-projector recovery pipeline. |
+| `sat_plus_solver.hpp/.cpp` | SAT+/CompSAT listing APIs and rank-R tensor-projector recovery; SAT+ listing requires explicit projector data and does not silently enumerate. |
 | `sat_plus_io.hpp/.cpp` | DIMACS CNF and SATP parsing/serialization, evaluation, custom-rule libraries/imports, SATP-to-SAT+ conversion, quantifier elimination, and exact Boolean-CNF 
 lowering/model projection. |
+| `test_rns_crt.cpp` | Deterministic BigUint/Garner, RNS plan, tensor moments/workspace, projector construction, explicit-projector recovery, and no-enumeration contract tests. |
+| `test_sat_plus_solver.cpp` | SAT+ and CompSAT listing/API regression tests, including the explicit-projector/no-enumeration contract. |
 | `test_sat_plus_io.cpp` | Assertion-based parser, evaluator, serialization, macro/import, quantifier, radix, CNF-lowering, and optional solver-integration regression suite. |
 
 The named APIs in the headers are the public C++ surface. The code uses value types and checked operations; malformed input and invalid dimensions are generally reported as standard exceptions.
@@ -97,16 +105,11 @@ extracts its finite-field roots with multiplicities, and can combine modular inf
 operator is not, by itself, a claim that its support contains every satisfying code. `solveCompSATSpectral` and `solveSATPlusSpectral` expose this bounded STEP 3–5 pipeline.
 
 The separate `computeTensorMomentsModP` computes moments using local weights and binomial-convolution prefix DP. It does not scan all `Q^n` codes and has cost polynomial in 
-the supplied rank, variable count, radix and maximum exponent. The caller must supply a correctly dimensioned **faithful** rank-R projector whose diagonal weight is exactly one 
-on satisfying assignments and zero elsewhere (also modulo the selected primes); the library does not derive such a decomposition for arbitrary SAT instances.
+the supplied rank, variable count, radix and maximum exponent. Its reusable `TensorMomentWorkspaceModP` has explicit cell-count bounds before prefix/binomial allocation. The caller must supply a correctly dimensioned **faithful** rank-R projector whose diagonal weight is exactly one on satisfying assignments and zero elsewhere (also modulo the selected primes); the library does not yet derive such a decomposition for arbitrary SAT instances.
 
 ### What the listing solver actually does
 
-`solveSATPlus` returns sorted assignments and verifies returned solutions with the instance evaluator. With no pins and `useRnsGarner=true`, its current spectral 
-fast path is eligible only when `Q^n <= 4096`; it sets a bound covering that code space and uses one prime larger than the space, then range-checks, decodes and 
-re-evaluates roots. Other cases use the bounded-window self-reduction/search path; `maxSearchNodes` can impose a search cap. Specified solving uses the direct conditioned 
-search path. `solveTensorProjectorRNS` is a distinct route based on caller-supplied projector data. These implementation details are important: algebraic components do not 
-imply every solver call avoids exponential work.
+`solveSATPlus` and its specified variants validate inputs and then reject the request with `std::logic_error` when no explicit projector is available; they no longer invoke hidden exponential enumeration or the old $Q^n \le 4096$ path. `solveTensorProjectorRNS` takes caller-supplied faithful rank-R projector data, uses the RNS/CRT module, decodes candidates and certifies them against the SAT+ evaluator. Root recovery currently requires the satisfying-code count to fit the supported Newton degree and be below each selected prime; enumerating a very large solution set remains a separate representation bottleneck.
 
 ## SATP format
 
@@ -222,13 +225,12 @@ circular imports fail with exceptions. Import syntax is intended inside the squa
 
 ## Build and run tests
 
-The project uses standard C++20 and the test is a standalone executable. From a directory containing the listed `.cpp` files and `test_sat_plus_io.cpp`, 
-compile all implementation units and run:
+The project uses standard C++20 and each test is a standalone executable. From a directory containing the listed `.cpp` files, compile the implementation units used by the chosen test and run. For the I/O suite (including `sat_plus_solver.cpp`, link its RNS/CRT dependency too):
 
 ```sh
 g++ -std=c++20 -O2 -Wall -Wextra -pedantic \
   modular_arith.cpp poly_mod.cpp sat_plus_instance.cpp \
-  spectral_solver.cpp sat_plus_solver.cpp sat_plus_io.cpp \
+  spectral_solver.cpp rns_crt_solver.cpp sat_plus_solver.cpp sat_plus_io.cpp \
   test_sat_plus_io.cpp -o test_sat_plus_io
 ./test_sat_plus_io
 ```
@@ -239,26 +241,40 @@ For AddressSanitizer and UndefinedBehaviorSanitizer:
 g++ -std=c++20 -O1 -g -fsanitize=address,undefined \
   -fno-omit-frame-pointer -Wall -Wextra -pedantic \
   modular_arith.cpp poly_mod.cpp sat_plus_instance.cpp \
-  spectral_solver.cpp sat_plus_solver.cpp sat_plus_io.cpp \
+  spectral_solver.cpp rns_crt_solver.cpp sat_plus_solver.cpp sat_plus_io.cpp \
   test_sat_plus_io.cpp -o test_sat_plus_io_san
 ./test_sat_plus_io_san
 ```
 
-To enable the full solver integration regression (`solverIntegration`), define `SAT_PLUS_IO_WITH_SOLVER` at compile time; link `sat_plus_solver.cpp` and its dependencies as above:
+To enable the full solver integration regression (`solverIntegration`), define `SAT_PLUS_IO_WITH_SOLVER` at compile time; the command above includes `rns_crt_solver.cpp`, the dependency of `sat_plus_solver.cpp`:
 
 ```sh
 g++ -std=c++20 -O2 -DSAT_PLUS_IO_WITH_SOLVER \
   modular_arith.cpp poly_mod.cpp sat_plus_instance.cpp \
-  spectral_solver.cpp sat_plus_solver.cpp sat_plus_io.cpp \
+  spectral_solver.cpp rns_crt_solver.cpp sat_plus_solver.cpp sat_plus_io.cpp \
   test_sat_plus_io.cpp -o test_sat_plus_io_solver
 ./test_sat_plus_io_solver
+```
+
+Run the RNS/CRT test bank and SAT+ solver contract tests with their required implementation units:
+
+```sh
+g++ -std=c++20 -O2 -Wall -Wextra -pedantic \
+  modular_arith.cpp poly_mod.cpp sat_plus_instance.cpp spectral_solver.cpp \
+  rns_crt_solver.cpp sat_plus_solver.cpp test_rns_crt.cpp -o test_rns_crt
+./test_rns_crt
+
+g++ -std=c++20 -O2 -Wall -Wextra -pedantic \
+  modular_arith.cpp poly_mod.cpp sat_plus_instance.cpp spectral_solver.cpp \
+  rns_crt_solver.cpp sat_plus_solver.cpp test_sat_plus_solver.cpp -o test_sat_plus_solver
+./test_sat_plus_solver
 ```
 
 No build-system file is assumed by these commands. If source files are in another directory, adjust paths and add the include directory with `-I`.
 
 ## C++ quick start
 
-This example parses SATP, lowers the formula to a `SATPlusInstance`, and lists satisfying assignments. It compiles with the implementation units above.
+This example parses SATP and lowers the formula to a `SATPlusInstance`. SAT+ listing requires explicit faithful projector input; `solveSATPlus` alone intentionally rejects unsupported implicit requests. A concrete projector must be derived/provided for the instance before calling `solveTensorProjectorRNS`.
 
 ```cpp
 #include "sat_plus_io.hpp"
@@ -276,17 +292,15 @@ int main() {
     const sat_plus::SATPlusInstance instance =
         sat_plus::satpToSATPlusInstance(formula);
     sat_plus::SolverConfig config;
-    config.useRnsGarner = false; // use the direct bounded-window listing path
-
-    const auto solutions = sat_plus::solveSATPlus(instance, config);
-    for (const auto& digits : solutions) {
-        std::cout << digits[0] << ' ' << digits[1] << '\n';
-    }
+    // No solveSATPlus call here: it requires a caller-supplied faithful
+    // tensor projector, which this generic AST example does not construct.
+    (void)instance;
+    (void)config;
+    std::cout << "SAT+ projector data must be supplied explicitly\n";
 }
 ```
 
-For this Boolean disjunction, the returned Q-ary assignments are `(0,1)`, `(1,0)`, and `(1,1)`. `evaluateSatp` can evaluate a parsed formula directly, 
-while `evalSATPlus` checks the lowered instance. The C++ API also provides `satpToCnf` for exact Boolean-CNF lowering and projection back to Q-ary assignments.
+`evaluateSatp` can evaluate a parsed formula directly, while `evalSATPlus` checks a lowered instance. The C++ API also provides `satpToCnf` for exact Boolean-CNF lowering and projection back to Q-ary assignments. This parsing example does not imply that a general AST-to-projector compiler is already available.
 
 ## Relation to the Lean 4 Formalization (`ThEqRiemann/P_NP`)
 
@@ -310,8 +324,10 @@ Newton–Girard synthesis, linear-root deflation. |
 [`P_NP_AlgorithmeAddon.lean`](https://github.com/drecland/ThEqRiemann/blob/master/ThEqRiemann/P_NP/P_NP_AlgorithmeAddon.lean) | Transfer operator (`buildTransferOperatorModP`), 
 moments (`computeMomentOrderK`), Newton sums (`computeNewtonSumsModP`), split-socle isolation, root extraction with multiplicity, and tensor-rank moment DP 
 (`TensorRankRProjectorModP` ↔ `FaithfulPolyTensorSATDecomposition_Addon`). |
+| `rns_crt_solver.hpp/.cpp` | [`P_NP_AlgorithmeImplementation.lean`](https://github.com/drecland/ThEqRiemann/blob/master/ThEqRiemann/P_NP/P_NP_AlgorithmeImplementation.lean) (Steps 6–7) | 
+Arbitrary-precision code-space bound, deterministic multi-prime plan, Garner reconstruction and tensor-projector RNS recovery. |
 | `sat_plus_solver.hpp/.cpp` | [`P_NP_AlgorithmeImplementation.lean`](https://github.com/drecland/ThEqRiemann/blob/master/ThEqRiemann/P_NP/P_NP_AlgorithmeImplementation.lean) (Steps 6–7) | 
-End-to-end solving (`solveSATComputable`), candidate reconstruction and verification, and tensor-projector RNS recovery. |
+Explicit-projector entry point, candidate reconstruction and SAT+ verification; no inferred AST projector. |
 
 ### Supporting Lean Files
 
@@ -361,8 +377,7 @@ iterate over the $Q^n$ assignment space and must **never** rely on an unmodeled 
 3. **Bounded Local Operator (`buildTransferOperatorModP_no_exp_blowup`) & Reference Fallback**
    - For the direct/bounded transfer-operator path (`buildTransferOperatorModP` / `solveSATPlusSpectral`), the coordinate-vector dimension is explicitly capped at
      $\min(p, \text{localBound})$, preventing exponential memory blowup (`buildTransferOperatorModP_no_exp_blowup`).
-   - Note on `solveSATPlus`: the convenience entry point `solveSATPlus` uses the spectral RNS path for unpinned instances up to its configured code-space threshold
-     ($\le 4096$) and falls back to `enumerate` (or for pinned `MaskSpec` queries) as a reference/validation baseline. The non-enumerating polynomial-time path is `solveTensorProjectorRNS`.
+   - Note on `solveSATPlus`: SAT+ listing without explicit faithful projector data is rejected; there is no hidden Q^n enumeration fallback. `solveTensorProjectorRNS` is the explicit-projector non-enumerating route, subject to the rank and solution-count limits described above.
 
 ### Polynomial Complexity Bounds (from `P_NP_AlgorithmeImplementation.lean`)
 
@@ -381,7 +396,7 @@ At the end of `P_NP_AlgorithmeImplementation.lean` (Steps 8–9), the formalizat
 
 These bounds are packaged in the closing synthesis theorems (`SAT_Algorithm_TimeSpace_Master_Synthesis`, `Global_Document_Conclusion_Synthesis`, and `P_eq_NP_Master`). 
 In C++, `computeTensorMomentsModP` and `solveTensorProjectorRNS` implement the concrete algebraic execution of this polynomial-time tensor-DP and RNS-reconstruction pipeline 
-when supplied with a faithful low-rank `TensorRankRProjectorModP`.
+when supplied with a faithful low-rank `TensorRankRProjectorModP`; general projector construction and family-valued output are not yet implemented.
 
 
 ## Pure C++20, Pointer-Free Design & Memory Safety
@@ -405,8 +420,9 @@ as `std::vector`, `std::string`, and fixed-size `std::array` lookup tables—no 
 routines return plain value structs and vectors. |
 | `sat_plus_instance.hpp/.cpp` | Instead of pointer-based AST trees, arithmetic and formula ASTs are stored in **flat `std::vector` arenas** (`nodes`), with child links represented by typed 
 integer indices (`ArithExprId`, `FormulaId`). Clauses and assignments are plain `std::vector`s, guaranteeing contiguous storage and automatic cleanup. |
-| `spectral_solver.hpp/.cpp` | Transfer operators, rank-$R$ tensor weights (`TensorRankRProjectorModP`), modular moments, and extracted roots with multiplicities are all represented 
+| `spectral_solver.hpp/.cpp` | Transfer operators, rank-$R$ tensor weights (`TensorRankRProjectorModP`), bounded reusable moment workspaces, modular moments, and extracted roots with multiplicities are all represented 
 with nested `std::vector` value types. |
+| `rns_crt_solver.hpp/.cpp` | RNS plans, prime channels, Garner tables and exact `BigUint` reconstruction are value-owned vectors and values. |
 | `sat_plus_solver.hpp/.cpp` | Solver outputs (`SatPlusSolution`), pinned masks (`MaskSpec`), and candidate buffers use `std::vector`, `std::vector<std::optional<...>>`, 
 and `std::vector<bool>`, with zero heap pointers. |
 | `sat_plus_io.hpp/.cpp` | Parsed SATP formulas (`SatpFormula`) use the same **vector-arena + index-ID** pattern as `sat_plus_instance`. Macro libraries (`SatpRuleLibrary`), 
@@ -416,4 +432,4 @@ operator registries, and cycle checks rely solely on `std::vector`, `std::string
 ## Included Test & Build Files
 
 The test suites (`test_*.cpp`) and compilation files have been intentionally kept in the repository so anyone can inspect how each module is verified, 
-reproduce the exact test runs (including the `-fsanitize=address,undefined` sanitizer builds), and see concrete usage examples of the C++ API and SATP I/O format.
+reproduce the test runs (including the RNS/CRT test bank, explicit-projector contract tests, and `-fsanitize=address,undefined` builds), and see concrete usage examples of the C++ API and SATP I/O format.
