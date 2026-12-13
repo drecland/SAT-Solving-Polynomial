@@ -361,12 +361,9 @@ The entire library is written in **pure standard C++20** with **zero manual memo
   eliminating memory leaks, double frees, and dangling-pointer bugs by construction.
 - All test suites are validated under `-Wall -Wextra -Wpedantic -Werror` and `-fsanitize=address,undefined` (`ASan` + `UBSan`).
 
-## Included Test & Build Files
 
-The test suites (`test_*.cpp`) and compilation files have been intentionally kept in the repository so anyone can inspect how each module is verified, 
-reproduce the exact test runs (including the `-fsanitize=address,undefined` sanitizer builds), and see concrete usage examples of the C++ API and SATP I/O format.
 
-## How Each Module Achieves Pointer-Free Memory Management
+### How Each Module Achieves Pointer-Free Memory Management
 
 | Module | Data Structures & Ownership Strategy |
 |---|---|
@@ -384,3 +381,7 @@ and `std::vector<bool>`, with zero heap pointers. |
 operator registries, and cycle checks rely solely on `std::vector`, `std::string`, `std::map`, `std::unordered_map`, `std::set`, `std::optional`, and `std::filesystem::path` / standard I/O streams. |
 
 
+## Included Test & Build Files
+
+The test suites (`test_*.cpp`) and compilation files have been intentionally kept in the repository so anyone can inspect how each module is verified, 
+reproduce the exact test runs (including the `-fsanitize=address,undefined` sanitizer builds), and see concrete usage examples of the C++ API and SATP I/O format.
