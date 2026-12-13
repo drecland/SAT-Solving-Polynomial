@@ -366,7 +366,7 @@ The entire library is written in **pure standard C++20** with **zero manual memo
 The test suites (`test_*.cpp`) and compilation files have been intentionally kept in the repository so anyone can inspect how each module is verified, 
 reproduce the exact test runs (including the `-fsanitize=address,undefined` sanitizer builds), and see concrete usage examples of the C++ API and SATP I/O format.
 
-### How Each Module Achieves Pointer-Free Memory Management
+## How Each Module Achieves Pointer-Free Memory Management
 
 | Module | Data Structures & Ownership Strategy |
 |---|---|
