@@ -76,6 +76,13 @@ struct TensorRankRProjectorModP {
 // tensorProjectorIntersection; it is not a polynomial-rank guarantee.
 TensorRankRProjectorModP buildClauseTensorProjectorModP(
     const CompSATInstance& instance, std::uint64_t p, std::size_t maxRank);
+// Optional exact coalescing variant of the clause projector construction.
+// Inputs/outputs match buildClauseTensorProjectorModP; identical partial
+// falsifying assignments are combined modulo p before the rank cap is checked.
+// May reduce rank for repeated/overlapping clauses, but remains exponential in
+// the worst case. The legacy entry point above deliberately preserves rank 2^m.
+TensorRankRProjectorModP buildCoalescedClauseTensorProjectorModP(
+    const CompSATInstance& instance, std::uint64_t p, std::size_t maxRank);
 
 
 struct TensorMomentSequenceModP {
@@ -86,15 +93,25 @@ struct TensorMomentSequenceModP {
 // Reusable storage for rank-R moment calculations. Capacity is retained across
 // calls (including different word-sized primes) to avoid repeated DP allocation.
 struct TensorMomentWorkspaceModP {
+    // Maximum uint64 payload cells permitted by one workspace call; the
+    // estimate covers rolling prefix rows, localTau, total, and binomial data.
+    std::size_t maxWorkspaceCells{16U * 1024U * 1024U};
     std::vector<std::vector<std::uint64_t>> prefix;
     std::vector<std::uint64_t> localTau;
     std::vector<std::vector<std::uint64_t>> binomial;
     std::vector<std::uint64_t> total;
 };
 
+// Estimates uint64 payload cells for workspace buffers at dimensions (n,Q,R,M).
+// Workspace size is independent of n,Q,R after rolling-row reduction; those
+// dimensions remain accepted for an explicit model and validation. Throws on
+// arithmetic overflow. The caller-supplied tensor itself is excluded.
+std::size_t estimateTensorMomentWorkspaceCells(std::size_t numVars,
+    std::uint64_t baseQ, std::size_t rankR, std::size_t maxExponent);
 // Computes moments via Lean's local τ and binomial-convolution prefix DP.
-// Cost is polynomial in rankR, numVars, baseQ and maxExponent; no Q^n table.
-// The workspace-taking overload reuses buffers for multi-prime RNS runs.
+// Cost is O(R*n*(M+1)*(Q+M)); workspace payload O(M^2), no Q^n table.
+// Two rolling prefix rows are reused across variables and retained across primes.
+// Exceeding workspace.maxWorkspaceCells throws before buffer growth.
 TensorMomentSequenceModP computeTensorMomentsModP(
     const TensorRankRProjectorModP& projector, std::size_t maxExponent,
     TensorMomentWorkspaceModP& workspace);

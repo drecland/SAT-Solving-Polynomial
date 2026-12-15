@@ -154,4 +154,63 @@ std::vector<DigitAssignment> solveTensorProjectorRNSWithCRT(const SATPlusInstanc
     return result;
 }
 
+
+DigitSolutionFamily solveTensorProjectorFamiliesRNS(const SATPlusInstance& inst,
+    const TensorRankRProjectorModP& weights, std::size_t maxPrimes,
+    std::size_t maxFamilies) {
+    // Main result: exact disjoint prefix cubes, using exact CRT of restricted
+    // zeroth moments. Inputs/output documented in rns_crt_solver.hpp.
+    if (!isWellFormed(inst)) throw std::invalid_argument("SAT+ instance is not well formed");
+    if (weights.numVars != inst.numVars || weights.baseQ != inst.baseQ ||
+        weights.rankR == 0U || weights.localWeight.size() != weights.rankR ||
+        inst.baseQ < 2U)
+        throw std::invalid_argument("tensor projector dimensions/configuration mismatch");
+    BigUint codeSpace(1U);
+    for (std::size_t i = 0U; i < inst.numVars; ++i) codeSpace.multiplyBy(inst.baseQ);
+    const RnsCrtPlan plan = makeRnsCrtPlan(
+        std::numeric_limits<std::uint64_t>::max() / 2U, codeSpace, maxPrimes);
+    DigitSolutionFamily result{inst.numVars, inst.baseQ, {}};
+    std::vector<std::optional<Digit>> prefix(inst.numVars);
+    TensorMomentWorkspaceModP workspace;
+    const auto countPrefix = [&]() -> BigUint {
+        std::vector<std::uint64_t> residues;
+        residues.reserve(plan.primes.size());
+        for (std::uint64_t p : plan.primes) {
+            TensorRankRProjectorModP restricted = weights;
+            restricted.modulusP = p;
+            for (std::size_t r = 0U; r < restricted.rankR; ++r)
+                for (std::size_t i = 0U; i < inst.numVars; ++i)
+                    if (prefix[i])
+                        for (std::size_t q = 0U; q < inst.baseQ; ++q)
+                            if (q != *prefix[i]) restricted.localWeight[r][i][q] = 0U;
+            const auto moments = computeTensorMomentsModP(restricted, 0U, workspace);
+            residues.push_back(moments.mu.at(0U));
+        }
+        return reconstructWithPlan(plan, residues);
+    };
+    const auto search = [&](const auto& self, std::size_t depth) -> void {
+        const BigUint count = countPrefix();
+        if (count.isZero()) return;
+        BigUint capacity(1U);
+        for (std::size_t i = depth; i < inst.numVars; ++i) capacity.multiplyBy(inst.baseQ);
+        if (count == capacity) {
+            if (result.cubes.size() >= maxFamilies)
+                throw std::length_error("spectral solution-family cap exceeded");
+            result.cubes.push_back(prefix);
+            return;
+        }
+        if (depth == inst.numVars) {
+            // A faithful {0,1}-valued projector cannot yield a nontrivial leaf.
+            throw std::logic_error("projector prefix count is outside its code-space bound");
+        }
+        for (Digit q = 0U; q < inst.baseQ; ++q) {
+            prefix[depth] = q;
+            self(self, depth + 1U);
+        }
+        prefix[depth].reset();
+    };
+    search(search, 0U);
+    return result;
+}
+
 } // namespace sat_plus

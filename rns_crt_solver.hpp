@@ -21,6 +21,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace sat_plus {
@@ -38,6 +39,25 @@ struct RnsCrtPlan {
 RnsCrtPlan makeRnsCrtPlan(std::uint64_t minPrimeBound,
                           const BigUint& targetProduct,
                           std::size_t maxPrimes);
+// Exact disjoint Q-ary solution families using the projector's zeroth tensor
+// moment restricted to each fixed prefix. A cube's nullopt coordinates are
+// free. Requires a faithful rank-R projector for the SAT+ instance.
+struct DigitSolutionFamily {
+    std::size_t numVars{};
+    std::uint64_t baseQ{};
+    std::vector<std::vector<std::optional<Digit>>> cubes;
+};
+// Inputs: well-formed SAT+ instance, faithful matching projector, maximum RNS
+// channels, and hard output-family cap. Output: exact prefix-tree cover; throws
+// length_error if the family cap or CRT channel capacity is insufficient.
+// Count reconstruction is exact BigUint RNS of m0=globalMomentDPModP at prefix
+// zero; corresponds to Lean dpPrefixMomentModP/globalMomentDPModP (m=0).
+// Worst-case nodes are O(Q^n); each node costs P rank-R zeroth-moment DPs
+// O(R*n*Q) plus CRT, where P is the channels chosen to exceed Q^n.
+DigitSolutionFamily solveTensorProjectorFamiliesRNS(
+    const SATPlusInstance& instance, const TensorRankRProjectorModP& projector,
+    std::size_t maxPrimes, std::size_t maxFamilies = 1000000U);
+
 
 // Reconstructs the unique canonical nonnegative integer matching residues
 // modulo plan.primes. Requires one residue per prime and a valid plan; returns

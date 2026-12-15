@@ -53,6 +53,69 @@ Pins makePins(std::size_t n, std::uint64_t q, const MaskSpec& spec) {
 
 } // namespace
 
+CompSolutionFamily solveCompSATFamilies(const CompSATInstance& inst,
+                                         std::size_t maxCubes) {
+    // Main result: exact disjoint cube-family representation for Boolean CNF,
+    // avoiding expansion over free assignments. Inputs: well-formed instance
+    // and output cap. Output: cubes; an exceeded cap throws length_error.
+    // This is a DPLL-style family construction and not Lean's spectral T/Lagrange
+    // extractor (Lean definitions: SolutionFinset, lagrange_interpolation_T_F;
+    // paper: pr:LeanBijectionBaseQExtraction and th:CalculExpliciteTempsPolynomialMomentsT).
+    if (!isWellFormed(inst)) throw std::invalid_argument("CompSAT instance is not well formed");
+    CompSolutionFamily result{inst.numVars, {}};
+    std::vector<std::optional<bool>> assignment(inst.numVars);
+    const auto satisfied = [&](const CompClause& clause) {
+        std::vector<int> polarity(inst.numVars, -1);
+        for (const auto& lit : clause) {
+            if (assignment[lit.varIdx] && *assignment[lit.varIdx] == lit.polarity) return true;
+            if (polarity[lit.varIdx] != -1 && polarity[lit.varIdx] != static_cast<int>(lit.polarity))
+                return true; // a complementary pair makes the whole clause tautological
+            polarity[lit.varIdx] = static_cast<int>(lit.polarity);
+        }
+        return false;
+    };
+    const auto search = [&](const auto& self) -> void {
+        const CompClause* pending = nullptr;
+        for (const auto& clause : inst.clauses) {
+            if (satisfied(clause)) continue;
+            bool hasFree = false;
+            for (const auto& lit : clause) if (!assignment[lit.varIdx]) { hasFree = true; break; }
+            if (!hasFree) return;
+            pending = &clause;
+            break;
+        }
+        if (pending == nullptr) {
+            if (result.cubes.size() >= maxCubes)
+                throw std::length_error("solution-family cube cap exceeded");
+            result.cubes.push_back(assignment);
+            return;
+        }
+        std::vector<const CompLiteral*> freeLiterals;
+        std::vector<bool> seen(inst.numVars, false);
+        for (const auto& lit : *pending) {
+            if (!assignment[lit.varIdx] && !seen[lit.varIdx]) {
+                freeLiterals.push_back(&lit);
+                seen[lit.varIdx] = true;
+            }
+        }
+        // Ordered disjoint partition: each branch makes earlier literals false
+        // and the selected literal true, so no satisfying model is duplicated.
+        for (const CompLiteral* selected : freeLiterals) {
+            std::vector<std::size_t> changed;
+            for (const CompLiteral* earlier : freeLiterals) {
+                assignment[earlier->varIdx] = earlier == selected
+                    ? earlier->polarity : !earlier->polarity;
+                changed.push_back(earlier->varIdx);
+                if (earlier == selected) break;
+            }
+            self(self);
+            for (std::size_t var : changed) assignment[var].reset();
+        }
+    };
+    search(search);
+    return result;
+}
+
 std::vector<DigitAssignment> solveSATPlus(const SATPlusInstance& inst, const SolverConfig& cfg) {
     if (cfg.windowSize == 0U) throw std::invalid_argument("windowSize must be positive");
     return solveSATPlusWithSpec(inst, PartialSpec{}, cfg);

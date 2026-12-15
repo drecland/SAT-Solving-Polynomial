@@ -41,6 +41,20 @@ using MaskSpec = std::vector<std::optional<Digit>>;
 using BoolAssignment = std::vector<bool>;
 using OptionalAssignment = MaskSpec;
 
+// Compact SAT solution family represented by disjoint Boolean cubes. Each cube
+// has n coordinates; nullopt denotes a free variable. The family is exact, but
+// its cube count can be exponential for arbitrary CNF (as can any DNF cover).
+struct CompSolutionFamily {
+    std::size_t numVars{};
+    std::vector<std::vector<std::optional<bool>>> cubes;
+};
+// Produces a disjoint cube cover without enumerating assignments within cubes.
+// Inputs: well-formed Boolean CNF. Output: exact family; runtime/output is
+// worst-case exponential in the number of clauses/cubes. This is a compact
+// representation, not the Lean Lagrange projector extraction algorithm.
+CompSolutionFamily solveCompSATFamilies(const CompSATInstance& instance,
+                                         std::size_t maxCubes = 1000000U);
+
 // Listing requires a non-enumerative rank-R projector; since SATPlusInstance
 // alone does not contain such a decomposition, these APIs validate inputs and
 // throw std::logic_error rather than enumerating Q^n. Use solveTensorProjectorRNS

@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -187,38 +188,131 @@ TensorRankRProjectorModP buildClauseTensorProjectorModP(
     return out;
 }
 
+
+TensorRankRProjectorModP buildCoalescedClauseTensorProjectorModP(
+    const CompSATInstance& f, std::uint64_t p, std::size_t maxRank) {
+    // Main result: exact clause-projector intersection via a coalescing map of
+    // partial falsifying assignments, rather than storing all 2^m subsets.
+    // Inputs: Boolean CNF, prime p and rank cap. Output: faithful rank-R local
+    // tensor representation or length_error if distinct terms exceed cap.
+    // Lean mapping: singleClauseTensorProjector/tensorProjectorIntersection;
+    // paper: pr:caracterisation_moments_SAT_T_M0 and the subset expansion after
+    // df:DecompTensorielleFidele. This compression is exact but worst-case R=2^m.
+    if (!isWellFormed(f) || f.baseQ != 2U)
+        throw std::invalid_argument("clause projector requires well-formed Boolean CNF");
+    validatePrime(p);
+    using Partial = std::vector<std::int8_t>; // -1 = free; 0/1 = fixed digit.
+    std::map<Partial, std::uint64_t> terms;
+    terms.emplace(Partial(f.numVars, static_cast<std::int8_t>(-1)), 1U % p);
+    for (const CompClause& clause : f.clauses) {
+        Partial bad(f.numVars, static_cast<std::int8_t>(-1));
+        bool impossibleBad = false;
+        for (const CompLiteral& lit : clause) {
+            const std::int8_t falsifying = static_cast<std::int8_t>(lit.polarity ? 0 : 1);
+            if (bad[lit.varIdx] != -1 && bad[lit.varIdx] != falsifying) {
+                impossibleBad = true; // tautological clause
+                break;
+            }
+            bad[lit.varIdx] = falsifying;
+        }
+        std::map<Partial, std::uint64_t> next = terms; // identity branch
+        if (!impossibleBad) {
+            for (const auto& entry : terms) {
+                Partial combined = entry.first;
+                bool compatible = true;
+                for (std::size_t i = 0U; i < f.numVars; ++i) {
+                    if (bad[i] == -1) continue;
+                    if (combined[i] != -1 && combined[i] != bad[i]) {
+                        compatible = false;
+                        break;
+                    }
+                    combined[i] = bad[i];
+                }
+                if (!compatible) continue;
+                const std::uint64_t negative = subMod(0U, entry.second, p);
+                auto found = next.find(combined);
+                if (found == next.end()) {
+                    if (negative != 0U) next.emplace(std::move(combined), negative);
+                } else {
+                    found->second = addMod(found->second, negative, p);
+                    if (found->second == 0U) next.erase(found);
+                }
+            }
+        }
+        terms.swap(next);
+        if (terms.size() > maxRank)
+            throw std::length_error("coalesced clause projector exceeds rank cap");
+    }
+    TensorRankRProjectorModP out;
+    out.numVars = f.numVars;
+    out.baseQ = 2U;
+    out.rankR = terms.size();
+    out.modulusP = p;
+    out.localWeight.reserve(out.rankR);
+    for (const auto& entry : terms) {
+        std::vector<std::vector<std::uint64_t>> local(
+            f.numVars, std::vector<std::uint64_t>{1U % p, 1U % p});
+        for (std::size_t i = 0U; i < f.numVars; ++i) {
+            if (entry.first[i] == 0) local[i][1U] = 0U;
+            else if (entry.first[i] == 1) local[i][0U] = 0U;
+        }
+        if (f.numVars != 0U) {
+            for (auto& value : local[0U]) value = mulMod(value, entry.second, p);
+        }
+        else if (entry.second != 1U % p)
+            throw std::logic_error("zero-variable scalar projector is not representable");
+        out.localWeight.push_back(std::move(local));
+    }
+    return out;
+}
+
+std::size_t estimateTensorMomentWorkspaceCells(std::size_t numVars,
+    std::uint64_t baseQ, std::size_t rankR, std::size_t maxExponent) {
+    // Main result: overflow-checked uint64 payload estimate for the reusable DP
+    // workspace. Inputs: tensor dimensions and maximal moment. Output excludes
+    // the caller-owned tensor; corresponds to partSAT.tex theorem
+    // th:CalculExpliciteTempsPolynomialMomentsT, equations (MomentsLocauxTau)-
+    // (FormuleExacteMomentGlobalDP), and Lean globalMomentDPModP.
+    if (baseQ < 2U) throw std::invalid_argument("baseQ must be at least two");
+    (void)numVars;
+    (void)rankR;
+    if (maxExponent == std::numeric_limits<std::size_t>::max())
+        throw std::length_error("tensor moment width overflows addressable size");
+    const std::size_t width = maxExponent + 1U;
+    if (width == std::numeric_limits<std::size_t>::max())
+        throw std::length_error("tensor binomial workspace estimate overflows");
+    if (width > std::numeric_limits<std::size_t>::max() / (width + 1U))
+        throw std::length_error("tensor binomial workspace estimate overflows");
+    const std::size_t triangle = width * (width + 1U) / 2U;
+    if (width > (std::numeric_limits<std::size_t>::max() - triangle) / 4U)
+        throw std::length_error("tensor workspace estimate overflows");
+    // Two rolling prefix rows, localTau, total, and triangular binomial table.
+    return 4U * width + triangle;
+}
+
 TensorMomentSequenceModP computeTensorMomentsModP(
     const TensorRankRProjectorModP& x, std::size_t M,
     TensorMomentWorkspaceModP& workspace) {
+    // Main result: computes μ_0,...,μ_M by local tensor moments and binomial
+    // convolution. Inputs: faithful rank-R local weights modulo p and reusable
+    // workspace. Output: moment sequence; cap excess throws before allocations.
+    // Correspondence: Lean localMomentTauModP/dpPrefixMomentModP/
+    // globalMomentDPModP and partSAT.tex th:CalculExpliciteTempsPolynomialMomentsT.
     validateProjector(x);
-    if (M == std::numeric_limits<std::size_t>::max() ||
-        x.numVars == std::numeric_limits<std::size_t>::max())
+    if (x.numVars == std::numeric_limits<std::size_t>::max())
         throw std::length_error("tensor dimensions too large");
     const auto p = x.modulusP;
     const std::size_t width = M + 1U;
-    // Bound retained workspace before any potentially quadratic allocation.
-    // Includes prefix table and triangular binomial coefficients; 16M cells
-    // caps this routine at roughly 128 MiB of uint64 payload plus vector overhead.
-    constexpr std::size_t maxWorkspaceCells = 16U * 1024U * 1024U;
-    if (width >= maxWorkspaceCells || x.numVars + 1U > maxWorkspaceCells / width)
-        throw std::length_error("tensor prefix workspace exceeds configured memory bound");
-    const std::size_t prefixCells = (x.numVars + 1U) * width;
-    if (width > maxWorkspaceCells / (width + 1U))
-        throw std::length_error("tensor binomial workspace exceeds configured memory bound");
-    const std::size_t binomialCells = (width * (width + 1U)) / 2U;
-    if (prefixCells > maxWorkspaceCells - binomialCells)
-        throw std::length_error("tensor moment workspace exceeds configured memory bound");
-    workspace.total.reserve(width);
-    workspace.localTau.reserve(width);
-    workspace.prefix.reserve(x.numVars + 1U);
-    workspace.binomial.reserve(width);
-    workspace.total.assign(width, 0U);
+    const std::size_t required = estimateTensorMomentWorkspaceCells(
+        x.numVars, x.baseQ, x.rankR, M);
+    if (required > workspace.maxWorkspaceCells)
+        throw std::length_error("tensor moment workspace exceeds configured cell cap");
+    workspace.total.resize(width);
     workspace.localTau.resize(width);
-    workspace.prefix.resize(x.numVars + 1U);
+    workspace.prefix.resize(2U);
     for (auto& row : workspace.prefix) row.resize(width);
     workspace.binomial.resize(width);
     for (std::size_t m = 0U; m < width; ++m) {
-        workspace.binomial[m].reserve(m + 1U);
         workspace.binomial[m].resize(m + 1U);
         workspace.binomial[m][0U] = 1U % p;
         workspace.binomial[m][m] = 1U % p;
@@ -227,10 +321,11 @@ TensorMomentSequenceModP computeTensorMomentsModP(
                 workspace.binomial[m - 1U][ell - 1U],
                 workspace.binomial[m - 1U][ell], p);
     }
+    std::fill(workspace.total.begin(), workspace.total.end(), 0U);
     for (std::size_t r = 0U; r < x.rankR; ++r) {
-        for (std::size_t i = 0U; i <= x.numVars; ++i)
-            std::fill(workspace.prefix[i].begin(), workspace.prefix[i].end(), 0U);
-        workspace.prefix[0U][0U] = 1U % p;
+        std::size_t current = 0U;
+        std::fill(workspace.prefix[current].begin(), workspace.prefix[current].end(), 0U);
+        workspace.prefix[current][0U] = 1U % p;
         for (std::size_t i = 0U; i < x.numVars; ++i) {
             std::fill(workspace.localTau.begin(), workspace.localTau.end(), 0U);
             const auto scale = powMod(x.baseQ % p, static_cast<std::uint64_t>(i), p);
@@ -243,18 +338,20 @@ TensorMomentSequenceModP computeTensorMomentsModP(
                     power = mulMod(power, value, p);
                 }
             }
+            const std::size_t next = 1U - current;
             for (std::size_t m = 0U; m < width; ++m) {
                 std::uint64_t sum = 0U;
                 for (std::size_t ell = 0U; ell <= m; ++ell)
                     sum = addMod(sum, mulMod(mulMod(
-                        workspace.binomial[m][ell], workspace.prefix[i][ell], p),
+                        workspace.binomial[m][ell], workspace.prefix[current][ell], p),
                         workspace.localTau[m - ell], p), p);
-                workspace.prefix[i + 1U][m] = sum;
+                workspace.prefix[next][m] = sum;
             }
+            current = next;
         }
         for (std::size_t m = 0U; m < width; ++m)
             workspace.total[m] = addMod(workspace.total[m],
-                workspace.prefix[x.numVars][m], p);
+                workspace.prefix[current][m], p);
     }
     return {workspace.total};
 }
