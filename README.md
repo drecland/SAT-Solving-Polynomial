@@ -1,33 +1,62 @@
 # SAT+
 
-**SAT+** is a pure C++20 library for finite-domain ($Q$-ary) satisfiability (`SAT+`), providing the `SATP` I/O format, CNF/AST conversion, 
-and algebraic/spectral components over finite fields ($\mathbb{F}_p$) and Residue Number Systems (RNS). The non-enumerative SAT+ recovery path requires an explicit faithful tensor projector; general AST-to-projector compilation and compact family-valued solution output remain open work.
+**SAT+** is a pure C++20 library for finite-domain ($Q$-ary) satisfiability (`SAT+`), providing the `SATP` I/O format, CNF/AST conversion, and algebraic/spectral components over finite fields ($\mathbb{F}_p$) and Residue Number Systems (RNS). The current code implements exact multi-prime arithmetic, tensor-projector moment computation, and two distinct solution-family approaches. It remains a hand-written implementation—not code extracted or verified from Lean—and depends on an explicitly supplied faithful Boolean-indicator projector for the spectral SAT+ route.
 
 ## Current Implementation Status & Remaining Work
 
-### Implemented: RNS/CRT execution layer
+### Implemented: exact code-space bounds and RNS/CRT
 
-The RNS/CRT layer now has an arbitrary-precision `BigUint` bound for the full code space $Q^n$, deterministic allocation of multiple word-sized prime channels, and exact canonical Garner reconstruction. The dedicated `rns_crt_solver.hpp/.cpp` module provides the reusable RNS plan and the tensor-projector recovery pipeline; `test_rns_crt.cpp` is its deterministic regression bank. Rank-$R$ moments use a reusable, pre-allocated `TensorMomentWorkspaceModP` with explicit bounds on retained prefix and binomial workspace. `sat_plus_solver` no longer hides exponential enumeration behind its ordinary SAT+ listing entry points: without an explicit faithful projector, those calls reject the unsupported request. Tests follow the **Option A explicit-projector contract**—projector data is an explicit input rather than being guessed or silently synthesized.
+There is no longer a 64-bit limit on the code-space bound $Q^n$: it is represented by `BigUint`, with a multi-prime RNS plan and exact Garner reconstruction. The feature tests include an unconstrained, multi-solution instance with $n=70$. This removes the former integer-width ceiling; it does not make worst-case family traversal polynomial.
 
-### Remaining work to reach a clean, finalized implementation
+### Implemented: two solution-family paths
 
-1. **Projector rank $R$ and general compilation.** General instances still need a clean way to construct, control, and bound projector rank $R$. Clause-by-clause intersection can grow to rank $2^m$ for $m$ clauses, while a general `SATPlusInstance` AST-to-projector compiler is not yet wired. The current explicit clause-projector builder has a rank cap; this is not a polynomial-rank guarantee.
-2. **Family representation for exponentially many solutions.** The current output is a listing of individual assignments, so an instance with exponentially many satisfying assignments cannot be handled as a compact output family. The next step is to represent/output a **family of solutions**, as formalized in the associated Lean development. This is the intended resolution of the multi-root and exponential-solution bottleneck, not functionality already delivered by the C++ listing API.
+- **Projector-based Q-ary families:** `solveTensorProjectorFamiliesRNS` returns `DigitSolutionFamily` cubes. It counts completions of fixed prefixes using the zeroth-moment DP (`dpPrefixMomentModP` / `globalMomentDPModP` in the Lean reference), evaluates the count over enough selected primes, and reconstructs it exactly with RNS/`BigUint`. Zero-count prefixes are pruned. If a prefix count equals $Q^{\text{free}}$, that entire suffix is emitted as one cube; otherwise the traversal branches. Variable order is fixed. `maxFamilies` is an output cap and exceeding it throws `std::length_error`—it does not truncate results. This avoids the $(m_0)^k$ root-tuple matching bottleneck, but it can still visit exponentially many prefixes.
+- **Boolean DPLL cube cover:** `solveCompSATFamilies` returns `CompSolutionFamily`, a separate exact Boolean cube-cover implementation and cross-check. It is not the Lean projector-family extraction algorithm and has its own worst-case exponential behavior.
 
-## Polynomial-Time Finite-Field Architecture & Relation to Lean 4
+### Projector construction and workspace
 
-This repository is the C++20 implementation of the polynomial-time algebraic algorithm formalized in Lean 4 in [`ThEqRiemann/P_NP`](https://github.com/drecland/ThEqRiemann/tree/master/ThEqRiemann/P_NP) (`P_NP_AlgorithmeImplementation.lean`).
+The legacy `buildClauseTensorProjectorModP` is unchanged: its clause subset expansion has rank $2^m$ for $m$ clauses and preserves the `maxRank` cap. The opt-in `buildCoalescedClauseTensorProjectorModP` merges identical terms before applying its cap; it may lower rank but can still be exponential. These correspond to Lean's `singleClauseTensorProjector` and `tensorProjectorIntersection`; they do not establish a general polynomial-rank constructor. In the supplied `partSAT.tex`, `lm:TrichotomieZehfussIdempotence` covers restricted regimes only; no general polynomial-rank projector constructor was found in the referenced Lean implementation or `partSAT.tex`.
 
-### Why the Finite-Field Pipeline Runs in Polynomial Time
-Rather than enumerating the $Q^n$ assignments of an $n$-variable, $Q$-state instance, the core solver (`solveTensorProjectorRNS`) works entirely 
-over word-sized prime fields $\mathbb{F}_p$ and reconstructs exact integer solutions via the Chinese Remainder Theorem (Garner's algorithm):
+Tensor-moment storage uses two rolling prefix rows, reuses buffers across primes/calls, and exposes `estimateTensorMomentWorkspaceCells` plus `TensorMomentWorkspaceModP::maxWorkspaceCells`. Exceeding the configured cap reports an explicit error. The cap/estimator counts `uint64_t` payload cells only—not allocator/control overhead or caller-owned projector weights.
+
+### Lean concept → C++ function → status
+
+| Lean concept / scope | C++ function(s) | Status |
+|---|---|---|
+| `singleClauseTensorProjector`, `tensorProjectorIntersection` | `buildClauseTensorProjectorModP` | **done** (literal rank-$2^m$ construction; rank cap, no general polynomial bound) |
+| Coalescing identical clause-projector terms | `buildCoalescedClauseTensorProjectorModP` | **partial** (opt-in reduction; worst-case exponential) |
+| `dpPrefixMomentModP`, `globalMomentDPModP` zeroth moment and exact prefix count | `solveTensorProjectorFamiliesRNS` | **partial** (implemented with exact RNS/`BigUint`; prefix search may be $O(Q^n)$) |
+| Compact full-subtree representation when all suffixes satisfy | `DigitSolutionFamily`, `solveTensorProjectorFamiliesRNS` | **done** (within the supplied projector's fidelity assumptions and `maxFamilies` cap) |
+| Separate Boolean DPLL cube cover | `CompSolutionFamily`, `solveCompSATFamilies` | **done** (independent cross-check; not Lean projector extraction) |
+| General SAT+ AST-to-faithful-projector compiler / general polynomial-rank guarantee | — | **not done** |
+
+### Raised implementation caveats
+
+- The family traversal may visit $O(Q^n)$ prefixes. `maxFamilies` bounds emitted cubes, **not** search work; fixed variable order is used, with no dynamic branching heuristic.
+- Exact family counts and full-cube inference require the supplied projector to be a faithful Boolean-valued indicator of the SAT+ instance. These conclusions do not apply to arbitrary weighted tensors.
+- Coalescing does not prevent exponentially many distinct projector terms; legacy rank remains $2^m$.
+- `maxWorkspaceCells` measures `uint64_t` payload cells only. Workspace allocation overhead and caller-owned projector weights are outside that count.
+- No sanitizer run has been performed in this environment. Nine test banks currently pass according to the latest build/test state; the documented sanitizer command is provided for users to run locally.
+
+## Remaining work
+
+A general `SATPlusInstance` AST-to-projector compiler and a general polynomial-rank bound remain open. The single-assignment recovery API `solveTensorProjectorRNS` is distinct from the family API and still has root-degree/count constraints. Neither the family traversal nor unrestricted projector construction carries a polynomial-time or polynomial-rank guarantee.
+
+## Finite-Field Architecture & Relation to Lean 4
+
+This repository is a hand-written C++20 implementation of components corresponding to the algebraic algorithm formalized in Lean 4 in [`ThEqRiemann/P_NP`](https://github.com/drecland/ThEqRiemann/tree/master/ThEqRiemann/P_NP) (`P_NP_AlgorithmeImplementation.lean`). The Lean complexity bounds below are formalization results; they are not general complexity guarantees for this C++ implementation, whose projector rank and family traversal may be exponential.
+
+### Lean complexity results and C++ implementation scope
+The Lean formalization analyzes a tensor-DP and finite-field pipeline without enumerating all $Q^n$ assignments. In C++, `computeTensorMomentsModP` likewise computes moments without a $Q^n$ table for a caller-supplied rank-$R$ projector. The single-assignment recovery API `solveTensorProjectorRNS` uses that machinery subject to projector, root-degree, and prime constraints; the separate family API may visit $O(Q^n)$ prefixes. These are not a general end-to-end polynomial-time guarantee.
+
+For the corresponding algebraic stages, the Lean pipeline uses word-sized prime fields $\mathbb{F}_p$ and exact integer reconstruction via the Chinese Remainder Theorem (Garner's algorithm):
 
 1. **Tensor-Factored Moment DP (No $Q^n$ Enumeration):** Given a faithful rank-$R$ tensor projector (`TensorRankRProjectorModP`), power-sum
    moments $\sum_x \lambda(x)^k \pmod p$ are computed by dynamic programming in $O(R \cdot n \cdot (M+1) \cdot (Q+M+1))$ field operations—polynomial
    in $(R, n, M, Q)$ and independent of $Q^n$.
 2. **Algebraic Root Extraction over $\mathbb{F}_p$:** Newton–Girard identities recover the characteristic polynomial of the solution encodings in $\mathbb{F}_p[X]$,
    and Cantor–Zassenhaus extracts its roots and multiplicities in polynomial time in the degree and $\log p$.
-3. **RNS / CRT Reconstruction:** Repeating across enough primes $p_i$ reconstructs the exact base-$Q$ encodings of the satisfying assignments without ever traversing the $Q^n$ search space.
+3. **RNS / CRT Reconstruction:** Repeating across enough primes $p_i$ reconstructs canonical integers exactly. In the single-assignment root-recovery path, candidate base-$Q$ codes are recovered subject to its root/count limits; the distinct prefix-family path can traverse exponentially many nodes.
 
 In `P_NP_AlgorithmeImplementation.lean`, this pipeline is formally bounded by:
 - $\text{Time} \le 15(L+1)^2 n + 1$ and $\text{Space} \le 5(L+1)^2 n + 1$ (and $\text{Time} \le 16(S+1)^3$, $\text{Space} \le 6(S+1)^3$).
@@ -36,7 +65,7 @@ In `P_NP_AlgorithmeImplementation.lean`, this pipeline is formally bounded by:
 The C++20 codebase implements the algebraic pipeline with explicit limitations and engineering differences to keep in mind:
 
 1. **Two Entry Points (`solveTensorProjectorRNS` vs. `solveSATPlus`):**
-   - `solveTensorProjectorRNS` is the **faithful polynomial-time path** matching the Lean formalization (no exponential enumeration).
+   - `solveTensorProjectorRNS` is the explicit-projector algebraic path (it does not enumerate the full $Q^n$ space), but its rank and solution-count constraints prevent a general polynomial-time guarantee.
    - `solveSATPlus` and its specified variants do not compile an implicit projector or fall back to exponential enumeration; they reject SAT+ listing requests without the explicit projector route. Use `solveTensorProjectorRNS` with faithful projector data. Its current output is individual assignments, and root recovery has degree/count limits.
 2. **Caller-Supplied Tensor Projector:** Just as the Lean complexity theorem relies on explicit structural hypotheses (existence of a faithful low-rank tensor representation), `solveTensorProjectorRNS` expects the caller to provide `TensorRankRProjectorModP`.
 3. **Hand-Written C++20 (Not Extracted):** The library is a manual, pointer-free C++20 implementation (using `BigUint`, RNS/Garner, and Cantor–Zassenhaus over word-sized primes) rather than machine-extracted code from Lean; detailed module-by-module correspondences are documented in [Relation to the Lean 4 Formalization](#relation-to-the-lean-4-formalization-theqriemannp_np) below.
@@ -44,7 +73,7 @@ The C++20 codebase implements the algebraic pipeline with explicit limitations a
 
 ### Current Limitation: Projectors and Output Families
 
-The CRT machinery can represent a code-space bound larger than `uint64_t` and reconstruct exact codes, but this does not itself provide a projector for arbitrary inputs or a compact output for exponentially many solutions. General SAT+ AST-to-projector compilation, controlled rank growth, and family-valued solution representation remain the work items listed above.
+The CRT machinery handles code-space bounds larger than `uint64_t`, and `solveTensorProjectorFamiliesRNS` provides a compact prefix-cube family output when supplied a faithful Boolean-indicator projector. This does not provide a projector for arbitrary inputs or guarantee efficient traversal: the family search can visit $O(Q^n)$ prefixes, while `maxFamilies` bounds output size only. General SAT+ AST-to-projector compilation and a general polynomial-rank bound remain open.
 
 ## Repository map
 
@@ -225,52 +254,28 @@ circular imports fail with exceptions. Import syntax is intended inside the squa
 
 ## Build and run tests
 
-The project uses standard C++20 and each test is a standalone executable. From a directory containing the listed `.cpp` files, compile the implementation units used by the chosen test and run. For the I/O suite (including `sat_plus_solver.cpp`, link its RNS/CRT dependency too):
+The project uses standard C++20. The current checkout has nine standalone `test_*.cpp` banks. From the directory containing the sources, compile all implementation units and run each bank:
 
 ```sh
-g++ -std=c++20 -O2 -Wall -Wextra -pedantic \
-  modular_arith.cpp poly_mod.cpp sat_plus_instance.cpp \
-  spectral_solver.cpp rns_crt_solver.cpp sat_plus_solver.cpp sat_plus_io.cpp \
-  test_sat_plus_io.cpp -o test_sat_plus_io
-./test_sat_plus_io
+SRC="modular_arith.cpp poly_mod.cpp sat_plus_instance.cpp sat_plus_io.cpp sat_plus_solver.cpp spectral_solver.cpp rns_crt_solver.cpp"
+for test in test_*.cpp; do
+  exe="${test%.cpp}"
+  g++ -std=c++20 -O2 -Wall -Wextra -pedantic $SRC "$test" -o "$exe" && "./$exe" || exit 1
+done
 ```
 
-For AddressSanitizer and UndefinedBehaviorSanitizer:
+To build and run the banks with AddressSanitizer and UndefinedBehaviorSanitizer (this command is provided for local validation; sanitizer runs have not yet been performed in the current environment):
 
 ```sh
-g++ -std=c++20 -O1 -g -fsanitize=address,undefined \
-  -fno-omit-frame-pointer -Wall -Wextra -pedantic \
-  modular_arith.cpp poly_mod.cpp sat_plus_instance.cpp \
-  spectral_solver.cpp rns_crt_solver.cpp sat_plus_solver.cpp sat_plus_io.cpp \
-  test_sat_plus_io.cpp -o test_sat_plus_io_san
-./test_sat_plus_io_san
+SRC="modular_arith.cpp poly_mod.cpp sat_plus_instance.cpp sat_plus_io.cpp sat_plus_solver.cpp spectral_solver.cpp rns_crt_solver.cpp"
+for test in test_*.cpp; do
+  exe="${test%.cpp}_san"
+  g++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
+    -Wall -Wextra -pedantic $SRC "$test" -o "$exe" && "./$exe" || exit 1
+done
 ```
 
-To enable the full solver integration regression (`solverIntegration`), define `SAT_PLUS_IO_WITH_SOLVER` at compile time; the command above includes `rns_crt_solver.cpp`, the dependency of `sat_plus_solver.cpp`:
-
-```sh
-g++ -std=c++20 -O2 -DSAT_PLUS_IO_WITH_SOLVER \
-  modular_arith.cpp poly_mod.cpp sat_plus_instance.cpp \
-  spectral_solver.cpp rns_crt_solver.cpp sat_plus_solver.cpp sat_plus_io.cpp \
-  test_sat_plus_io.cpp -o test_sat_plus_io_solver
-./test_sat_plus_io_solver
-```
-
-Run the RNS/CRT test bank and SAT+ solver contract tests with their required implementation units:
-
-```sh
-g++ -std=c++20 -O2 -Wall -Wextra -pedantic \
-  modular_arith.cpp poly_mod.cpp sat_plus_instance.cpp spectral_solver.cpp \
-  rns_crt_solver.cpp sat_plus_solver.cpp test_rns_crt.cpp -o test_rns_crt
-./test_rns_crt
-
-g++ -std=c++20 -O2 -Wall -Wextra -pedantic \
-  modular_arith.cpp poly_mod.cpp sat_plus_instance.cpp spectral_solver.cpp \
-  rns_crt_solver.cpp sat_plus_solver.cpp test_sat_plus_solver.cpp -o test_sat_plus_solver
-./test_sat_plus_solver
-```
-
-No build-system file is assumed by these commands. If source files are in another directory, adjust paths and add the include directory with `-I`.
+Alternatively, use the standalone `build.sh`, which compiles and runs every `test_*.cpp` bank and reports a per-bank summary; `Makefile` is also included. The nine banks currently pass according to the latest project test state.
 
 ## C++ quick start
 
@@ -394,9 +399,7 @@ At the end of `P_NP_AlgorithmeImplementation.lean` (Steps 8–9), the formalizat
     - **Time**: $\le 16 \cdot (S + 1)^3$
     - **Space**: $\le 6 \cdot (S + 1)^3$
 
-These bounds are packaged in the closing synthesis theorems (`SAT_Algorithm_TimeSpace_Master_Synthesis`, `Global_Document_Conclusion_Synthesis`, and `P_eq_NP_Master`). 
-In C++, `computeTensorMomentsModP` and `solveTensorProjectorRNS` implement the concrete algebraic execution of this polynomial-time tensor-DP and RNS-reconstruction pipeline 
-when supplied with a faithful low-rank `TensorRankRProjectorModP`; general projector construction and family-valued output are not yet implemented.
+These bounds are packaged in the closing synthesis theorems (`SAT_Algorithm_TimeSpace_Master_Synthesis`, `Global_Document_Conclusion_Synthesis`, and `P_eq_NP_Master`). In C++, `computeTensorMomentsModP` implements the tensor-DP stage for a supplied rank-$R$ `TensorRankRProjectorModP`, and `solveTensorProjectorRNS` exposes single-assignment recovery with its degree/count constraints. General projector construction and polynomial-rank guarantees are not implemented; family output is available through `solveTensorProjectorFamiliesRNS`, with the traversal limits described above.
 
 
 ## Pure C++20, Pointer-Free Design & Memory Safety
@@ -406,7 +409,7 @@ The entire library is written in **pure standard C++20** with **zero manual memo
 - No owning raw pointers, and not even heap-allocated smart-pointer graphs (`std::unique_ptr` / `std::shared_ptr`).
 - Every data structure uses **RAII value semantics** and standard containers (`std::vector`, `std::string`, `std::array`, `std::optional`, `std::map`, `std::unordered_map`, `std::set`),
   eliminating memory leaks, double frees, and dangling-pointer bugs by construction.
-- All test suites are validated under `-Wall -Wextra -Wpedantic -Werror` and `-fsanitize=address,undefined` (`ASan` + `UBSan`).
+- The test suites use assertion-based regression banks and can be built with `-Wall -Wextra -Wpedantic` and `-fsanitize=address,undefined` (`ASan` + `UBSan`); sanitizer runs have not yet been performed in the current environment.
 
 
 
